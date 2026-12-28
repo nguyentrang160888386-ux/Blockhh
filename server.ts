@@ -659,6 +659,20 @@ async function start() {
     res.status(out.status).json(out.data);
   });
 
+  // Serve Android App Links verification file explicitly (express.static ignores dotfiles by default)
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const candidate = path.join(staticRoot, '.well-known', 'assetlinks.json');
+    const fallback = path.join(ROOT_DIR, 'public', '.well-known', 'assetlinks.json');
+    const target = fs.existsSync(candidate) ? candidate : fallback;
+    if (!fs.existsSync(target)) {
+      res.status(404).type('application/json; charset=utf-8').send('[]');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
+    res.status(200).sendFile(target, { dotfiles: 'allow' });
+  });
+
   // Hide outer leaderboard page (in-game leaderboard remains active)
   app.get(['/block-puzzle-torture-leaderboard', '/block-puzzle-torture-leaderboard/'], (_req, res) => {
     res.redirect(302, '/');

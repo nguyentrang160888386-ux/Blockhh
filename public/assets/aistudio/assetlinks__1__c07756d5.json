@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.blockpuzzle.kvwmrt",
+      "sha256_cert_fingerprints": [
+        "66:05:F4:C1:31:5C:C8:C3:0C:44:8A:DE:72:55:D8:F3:0C:13:EC:DF:D5:BA:22:F9:69:CC:3B:33:AA:76:16:EE"
+      ]
+    }
+  }
+]
