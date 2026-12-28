@@ -908,3 +908,101 @@ test('Utopia prewarm retry, boot watchdog heartbeat, and fallen heap merge fixes
 
   assert.equal(transformHostScript(host), host);
 });
+
+test('Adaptive audio optimizations eliminate crackling, dropouts, and live ConvolverNode CPU spikes in Classic and Utopia', async () => {
+  const fs = await import('node:fs');
+  const zlib = await import('node:zlib');
+  const host = fs.readFileSync('public/r6lf/3b5dbbea88a7.js', 'utf8');
+
+  // Strictly adaptive — no device-name sniffing
+  assert.ok(!/\b(redmi|helio|mali|adreno|snapdragon)\b/i.test(host));
+
+  const gunzipJson = (path: string) => {
+    const j = JSON.parse(fs.readFileSync(path, 'utf8')) as { gzip: string };
+    return zlib.gunzipSync(Buffer.from(j.gzip, 'base64')).toString('utf8');
+  };
+
+  const applyChain = (html: string, slice: string) => {
+    const misses: string[] = [];
+    const spy = {
+      val: html,
+      replace(a: string | RegExp, b: string | ((...args: unknown[]) => string)) {
+        const before = this.val;
+        this.val = before.replace(a, b as string);
+        if (this.val === before) misses.push(String(a).slice(0, 80));
+        return this;
+      },
+    };
+    const out = new Function('s', 'piano', 'controls', 'JSON', 'URL', 'location', 'return s' + slice)(
+      spy,
+      { href: 'https://example.com/piano.json' },
+      '',
+      JSON,
+      URL,
+      { href: 'https://example.com/' },
+    ) as { val: string };
+    return { html: out.val, misses };
+  };
+
+  const uSlice = host.slice(
+    host.lastIndexOf('.replace(/credentials:', host.indexOf('/*__obUtopiaAudio*/')),
+    host.indexOf(';\n', host.indexOf('/*__obUtopiaAudio*/')),
+  );
+  const cSlice = host.slice(
+    host.indexOf(".replace('__PIANO_URL__'"),
+    host.indexOf(';\n', host.indexOf(".replace('__PIANO_URL__'")),
+  );
+
+  const u = applyChain(gunzipJson('public/cef7/ob-sky-utopia.1f4fd36993.json'), uSlice);
+  const c = applyChain(gunzipJson('public/cef7/ob-classic-game.e151dc238f.json'), cSlice);
+
+  assert.deepEqual(u.misses, [], `Utopia missed replacements: ${u.misses.join(' | ')}`);
+  assert.deepEqual(c.misses, [], `Classic missed replacements: ${c.misses.join(' | ')}`);
+
+  for (const [label, html] of [['Utopia', u.html], ['Classic', c.html]] as const) {
+    const re = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(html)) !== null) {
+      const code = m[1].trim();
+      if (code) assert.doesNotThrow(() => new Function(code), `${label} inline script syntax error`);
+    }
+    // Only 1 createConvolver(), gated behind !_liteAudio
+    assert.equal((html.match(/createConvolver\(\)/g) || []).length, 1, `${label} should only instantiate ConvolverNode inside _mkRoom`);
+    assert.ok(html.includes('if (!_liteAudio) { const v = ctx.createConvolver();'), `${label} missing _liteAudio guard`);
+    assert.ok(html.includes("new AC({ latencyHint: 'playback' })"), `${label} missing playback latencyHint`);
+    assert.ok(html.includes('const _decLite ='), `${label} missing staggered piano decode`);
+    assert.ok(html.includes('const next = () => { if (_decLite) setTimeout(() => _stepDec(idx + 1), 16); };'), `${label} desktop decode must not chain recursively`);
+    assert.ok(html.includes('const _s = Math.max(t0, ctx.currentTime);'), `${label} missing env time clamp`);
+    assert.ok(html.includes('const _t = Math.max(t, ctx.currentTime + 0.005)'), `${label} missing piano play time clamp`);
+    assert.ok(html.includes('src.onended = () => { try { src.disconnect(); g.disconnect(); if (_atk) _atk.disconnect(); } catch (_) {} };'), `${label} missing piano play disconnect`);
+  }
+
+  // Utopia headroom, softened limiter/compressor, score gain, disconnect bags, non-destructive watchdog
+  for (const needle of [
+    '_lim.threshold.value = -2; _lim.knee.value = 12; _lim.ratio.value = 6;',
+    'comp.threshold.value = -12; comp.knee.value = 18; comp.ratio.value = 1.8;',
+    'scoreIn.gain.value = 0.68;',
+    '0.72 : 0',
+    'skyFrozenStreak < 3',
+    '}, 1400);',
+    "if (ctx.state !== 'running')",
+    'const _tb = [osc, g, ..._tvb];',
+    'const _nb = [src, f, g];',
+    'const _cb = [src];',
+    'const _vb = [src, sub];',
+    'const _sb = [...oscs];',
+    'const _stb = [o, bp, am, amg, g2, g];',
+    'const _rcb = [o, bp, am, amg, g2, g];',
+  ]) {
+    assert.ok(u.html.includes(needle), `Missing Utopia audio fix: ${needle}`);
+  }
+
+  // Classic headroom, music lookahead, and non-destructive watchdog/touch kick
+  assert.ok(c.html.includes('on ? 0.72 : 0'));
+  assert.ok(c.html.includes('while (nextT < t + 1.6)'));
+  assert.ok(host.includes('if(++frozenStreak<3){'));
+  assert.ok(host.includes("},1400);\n}\nfunction touchAudio(e){"));
+  assert.ok(host.includes("if(ac.state!=='running'){\n   try{\n     ac.resume().catch(()=>{});"));
+  assert.equal(transformHostScript(host), host);
+});
+
