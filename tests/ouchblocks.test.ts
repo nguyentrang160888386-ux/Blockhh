@@ -823,4 +823,88 @@ test('Host client implements 3-way conflict choice dialog with confirm guards an
   assert.equal(transformHostScript(host), host);
 });
 
+test('Utopia prewarm retry, boot watchdog heartbeat, and fallen heap merge fixes are intact', async () => {
+  const fs = await import('node:fs');
+  const zlib = await import('node:zlib');
+  const host = fs.readFileSync('public/r6lf/3b5dbbea88a7.js', 'utf8');
+  const worker = fs.readFileSync('cloudflare/src/index.ts', 'utf8');
 
+  // 1. Prewarm failure retries a fresh requestSky() on first Utopia open
+  assert.ok(host.includes("if(msg&&msg.kind==='ob-sky-boot-progress'){window.ouchSkyProgressAt=Date.now();return;}"));
+  assert.ok(host.includes('const pre=firstSky;firstSky=null;'));
+  assert.ok(host.includes("firstErr?.message==='integrity'||firstErr?.message==='format'"));
+  assert.ok(host.includes('reply.html=await requestSky();'));
+
+  // 2. Watchdog extends during Utopia iframe boot / hRestore / yieldScene with 120s total cap
+  for (const needle of [
+    'var _obSkyBeat=0;',
+    'function obSkyBeat(){',
+    "parent.postMessage({kind:'ob-sky-child',op:'progress'},'*')",
+    'async function hRestore(){obSkyBeat();',
+    'async function yieldScene(budget=9){\\n  obSkyBeat();',
+    'loadEnd=0',
+    'function armLoadWait(ms=45000)',
+    'loadEnd=Date.now()+120000;armLoadWait(28000);',
+    'world.append(film);armLoadWait(45000);',
+    "if(m.op==='progress'){if(phase==='load'){armLoadWait(45000);parent.postMessage({kind:'ob-sky-boot-progress'},'*')}return}",
+  ]) {
+    assert.ok(host.includes(needle), `Missing Utopia watchdog needle: ${needle}`);
+  }
+
+  // Verify the portal string inside skyAdapt parses as valid JS
+  const portalMatch = host.match(/const portal=("function installSky\(example\)[\s\S]*?");\n/);
+  assert.ok(portalMatch, 'Missing portal string literal');
+  const portalSource = JSON.parse(portalMatch[1]);
+  assert.doesNotThrow(() => new Function(portalSource));
+
+  // Verify restoreUtopiaPile patches match the real decompressed Utopia bundle
+  const bundleRaw = fs.readFileSync('public/cef7/ob-sky-utopia.1f4fd36993.json', 'utf8');
+  const bundle = JSON.parse(bundleRaw);
+  const inflated = zlib.gunzipSync(Buffer.from(bundle.gzip, 'base64')).toString('utf8');
+  assert.ok(inflated.includes('async function yieldScene(budget=9){'));
+  assert.ok(inflated.includes('async function hRestore(){'));
+
+  const restoreFnMatch = host.match(/function restoreUtopiaPile\(source\)\{[\s\S]*?\n\}/);
+  assert.ok(restoreFnMatch, 'Missing restoreUtopiaPile definition');
+  const restoreUtopiaPile = new Function(`${restoreFnMatch[0]}; return restoreUtopiaPile;`)() as (s: string) => string;
+  const patchedUtopia = restoreUtopiaPile(inflated);
+  assert.ok(patchedUtopia.includes('function obSkyBeat()'));
+  assert.ok(patchedUtopia.includes('async function hRestore(){obSkyBeat();'));
+  assert.ok(patchedUtopia.includes('async function yieldScene(budget=9){\n  obSkyBeat();'));
+
+  // 3. Heap merge counts layers + levels and preserves fallen piles in host and worker
+  for (const needle of [
+    'function heapBoardCount(v){',
+    'function pickHeapBlob(a,b,preferB){',
+    "blobArrLen(u.heap,'levels'),",
+    "u.heap&&u.heap.phase==='fallen'?'F':'S',",
+    'const uHeap=pickHeapBlob(aU.heap,bU.heap,uPreferB);',
+    "const becameFallen=Boolean(curHeap&&useHeap&&useHeap.phase==='fallen'&&curHeap.phase!=='fallen'&&useCnt>=curCnt);",
+    "const preferRemote=uHeapFront>curHeapFront||(uHeapFront===curHeapFront&&u.heap.phase==='fallen'&&curHeap&&curHeap.phase!=='fallen');",
+  ]) {
+    assert.ok(host.includes(needle), `Missing host heap merge needle: ${needle}`);
+  }
+  for (const needle of [
+    "const uHeapCntA = arrLen(accU.heap, 'layers') + arrLen(accU.heap, 'levels');",
+    "const uHeapCntB = arrLen(gstU.heap, 'layers') + arrLen(gstU.heap, 'levels');",
+    'const pickHeap = (hA: unknown, hB: unknown, preferB: boolean) => {',
+    'const uHeap = pickHeap(accU.heap, gstU.heap, uPreferB);',
+  ]) {
+    assert.ok(worker.includes(needle), `Missing worker heap merge needle: ${needle}`);
+  }
+
+  // Exercise pickHeapBlob directly
+  const pickFnMatch = host.match(/function hasObjBlob\([\s\S]*?function pickHeapBlob\(a,b,preferB\)\{[\s\S]*?\n  \}/);
+  assert.ok(pickFnMatch, 'Missing pickHeapBlob helper');
+  const pickHeapBlob = new Function(`${pickFnMatch[0]}; return pickHeapBlob;`)() as (a: unknown, b: unknown, preferB: boolean) => Record<string, unknown> | null;
+  const standingOld = { phase: 'stand', layers: [{}, {}, {}], levels: [] };
+  const fallenNew = { phase: 'fallen', layers: [{}], levels: [{}, {}, {}] };
+  assert.equal(pickHeapBlob(standingOld, fallenNew, false), fallenNew, 'Fallen pile with more total boards (layers+levels) must win');
+  assert.equal(pickHeapBlob(fallenNew, standingOld, true), fallenNew, 'Fallen pile with more total boards must not be overwritten by standing tower');
+  const sameCountStand = { phase: 'stand', layers: [{}, {}], levels: [] };
+  const sameCountFallen = { phase: 'fallen', layers: [{}], levels: [{}] };
+  assert.equal(pickHeapBlob(sameCountStand, sameCountFallen, true), sameCountFallen);
+  assert.equal(pickHeapBlob(sameCountFallen, sameCountStand, false), sameCountFallen);
+
+  assert.equal(transformHostScript(host), host);
+});

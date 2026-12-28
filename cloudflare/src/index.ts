@@ -784,18 +784,36 @@ function mergeWorldSaves(
   const uFrontB = Number(gstU.frontier) || 1;
   const uClockA = Number(accU.clock) || 0;
   const uClockB = Number(gstU.clock) || 0;
-  const uHeapLayersA = arrLen(accU.heap, 'layers');
-  const uHeapLayersB = arrLen(gstU.heap, 'layers');
+  const uHeapCntA = arrLen(accU.heap, 'layers') + arrLen(accU.heap, 'levels');
+  const uHeapCntB = arrLen(gstU.heap, 'layers') + arrLen(gstU.heap, 'levels');
+  const uHeapFallenA = asObj(accU.heap).phase === 'fallen';
+  const uHeapFallenB = asObj(gstU.heap).phase === 'fallen';
   const uPreferB =
     uFrontB > uFrontA ||
     (uFrontB === uFrontA && uClockB > uClockA) ||
-    (uFrontB === uFrontA && uClockB === uClockA && uHeapLayersB > uHeapLayersA);
+    (uFrontB === uFrontA && uClockB === uClockA && uHeapCntB > uHeapCntA) ||
+    (uFrontB === uFrontA && uClockB === uClockA && uHeapCntB === uHeapCntA && uHeapFallenB && !uHeapFallenA);
+
+  const pickHeap = (hA: unknown, hB: unknown, preferB: boolean) => {
+    if (!hasBlob(hA)) return hasBlob(hB) ? hB : null;
+    if (!hasBlob(hB)) return hA;
+    const ca = arrLen(hA, 'layers') + arrLen(hA, 'levels');
+    const cb = arrLen(hB, 'layers') + arrLen(hB, 'levels');
+    if (cb !== ca) return cb > ca ? hB : hA;
+    const fa = asObj(hA).phase === 'fallen';
+    const fb = asObj(hB).phase === 'fallen';
+    if (fa !== fb) {
+      if (fb && preferB) return hB;
+      if (fa && !preferB) return hA;
+    }
+    return preferB ? hB : hA;
+  };
 
   const utopia: Record<string, unknown> = {
     frontier: Math.max(uFrontA, uFrontB),
     clock: Math.max(uClockA, uClockB),
   };
-  const uHeap = pickTower(accU.heap, gstU.heap, uPreferB);
+  const uHeap = pickHeap(accU.heap, gstU.heap, uPreferB);
   if (uHeap) utopia.heap = uHeap;
   const uTower = pickTower(accU.tower, gstU.tower, uPreferB);
   if (uTower) utopia.tower = uTower;
